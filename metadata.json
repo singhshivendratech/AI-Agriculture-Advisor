@@ -1,0 +1,6 @@
+{
+  "name": "AI Agriculture Advisor",
+  "description": "Simple, practical farming guidance powered by AI for Indian farmers — supporting English and Hindi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,175 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'preferredLanguage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'preferredLanguage', 'defaultState', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && data.preferredLanguage in ['en', 'hi']
+        && (!('defaultState' in data) || (data.defaultState is string && data.defaultState.size() <= 100))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdvisoryMap(adv) {
+      return adv is map
+        && adv.keys().hasAll([
+          'needsFollowUp',
+          'summaryLine',
+          'cropGuidance',
+          'irrigationAdvice',
+          'soilAndFertilizer',
+          'pestAndDisease',
+          'nextStepsChecklist',
+          'disclaimer'
+        ])
+        && adv.keys().hasOnly([
+          'needsFollowUp',
+          'followUpQuestion',
+          'summaryLine',
+          'cropGuidance',
+          'irrigationAdvice',
+          'soilAndFertilizer',
+          'pestAndDisease',
+          'nextStepsChecklist',
+          'disclaimer'
+        ])
+        && adv.needsFollowUp is bool
+        && (!('followUpQuestion' in adv) || adv.followUpQuestion == null || (adv.followUpQuestion is string && adv.followUpQuestion.size() <= 400))
+        && adv.summaryLine is string && adv.summaryLine.size() <= 400
+        && adv.cropGuidance is map
+        && adv.irrigationAdvice is map
+        && adv.soilAndFertilizer is map
+        && adv.pestAndDisease is map
+        && adv.nextStepsChecklist is list && adv.nextStepsChecklist.size() <= 15
+        && adv.disclaimer is string && adv.disclaimer.size() <= 400;
+    }
+
+    function isValidConsultation(data) {
+      return data.keys().hasAll([
+          'userId',
+          'stateRegion',
+          'season',
+          'soilType',
+          'crop',
+          'suggestCrop',
+          'landSize',
+          'landUnit',
+          'waterSource',
+          'problemOrQuestion',
+          'language',
+          'advisory',
+          'checkedSteps',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'stateRegion',
+          'season',
+          'soilType',
+          'crop',
+          'suggestCrop',
+          'landSize',
+          'landUnit',
+          'waterSource',
+          'problemOrQuestion',
+          'language',
+          'advisory',
+          'checkedSteps',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.stateRegion is string && data.stateRegion.size() <= 100
+        && data.season in ['Kharif', 'Rabi', 'Zaid']
+        && data.soilType in ['Sandy', 'Clay', 'Loamy', 'Black', 'Not Sure']
+        && data.crop is string && data.crop.size() <= 100
+        && data.suggestCrop is bool
+        && data.landSize is string && data.landSize.size() <= 30
+        && data.landUnit in ['Acres', 'Bigha']
+        && data.waterSource in ['Rainfall', 'Canal', 'Tubewell', 'Drip']
+        && data.problemOrQuestion is string && data.problemOrQuestion.size() <= 600
+        && data.language in ['en', 'hi']
+        && isValidAdvisoryMap(data.advisory)
+        && data.checkedSteps is list && data.checkedSteps.size() <= 15
+        && (data.checkedSteps.size() == 0 || data.checkedSteps[0] is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'preferredLanguage',
+          'defaultState',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /consultations/{consultationId} {
+      allow get: if isValidId(consultationId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(consultationId)
+        && isSignedIn()
+        && isValidConsultation(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(consultationId)
+        && isSignedIn()
+        && existing().userId == request.auth.uid
+        && isValidConsultation(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'checkedSteps',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(consultationId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+  }
+}
